@@ -9,16 +9,14 @@ from typing import Any
 
 import yaml
 
-DEFAULT_TIERS = {
-    "heavy": "Qwen3-Coder-480B-A35B-Instruct",
-    "daily": "Qwen3-Coder-30B-A3B-Instruct",
-    "prose": "Kimi-K2-Instruct",
-}
 DEFAULT_BACKEND = "openai"
 DEFAULT_BASE_URL = "http://localhost:11434/v1"
 DEFAULT_HF_BASE_URL = "https://router.huggingface.co/v1"
-VALID_TIERS = frozenset(DEFAULT_TIERS)
+VALID_TIERS = frozenset({"heavy", "daily", "prose"})
 VALID_BACKENDS = frozenset({"hf", "openai"})
+MISSING_CONFIG_MESSAGE = (
+    "config.yaml not found. Create one with: cp config.example.yaml config.yaml"
+)
 
 
 class ConfigError(ValueError):
@@ -27,17 +25,34 @@ class ConfigError(ValueError):
 
 @dataclass
 class RuntimeConfig:
-    tier_models: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_TIERS))
+    tier_models: dict[str, str] = field(default_factory=dict)
     backend: str = DEFAULT_BACKEND
     base_url: str = DEFAULT_BASE_URL
     hf_base_url: str = DEFAULT_HF_BASE_URL
     config_path: Path | None = None
 
     def model_for_tier(self, tier: str) -> str:
-        try:
-            return self.tier_models[tier]
-        except KeyError as exc:
-            raise ConfigError(f"Unknown tier {tier!r}") from exc
+        if tier not in VALID_TIERS:
+            raise ConfigError(f"Unknown tier {tier!r}")
+        model = self.tier_models.get(tier)
+        if model is None or not str(model).strip():
+            raise ConfigError(
+                f"No model configured for tier {tier!r}. "
+                f"Set tiers.{tier} in config.yaml or pass --tier-model {tier}=<model>."
+            )
+        return str(model).strip()
+
+    def configured_models(self) -> list[str]:
+        """Return unique non-empty models assigned to any tier."""
+        seen: list[str] = []
+        for tier in ("heavy", "daily", "prose"):
+            model = self.tier_models.get(tier)
+            if model is None:
+                continue
+            cleaned = str(model).strip()
+            if cleaned and cleaned not in seen:
+                seen.append(cleaned)
+        return seen
 
     def active_base_url(self) -> str:
         if self.backend == "hf":
@@ -71,13 +86,21 @@ def _read_yaml(path: Path) -> dict[str, Any]:
     return data
 
 
-def _discover_config_path(explicit: Path | None) -> Path | None:
+def _resolve_config_path(explicit: Path | None) -> Path:
     if explicit is not None:
+        if not explicit.is_file():
+            raise ConfigError(f"Config file not found: {explicit}")
         return explicit
     cwd_candidate = Path.cwd() / "config.yaml"
-    if cwd_candidate.is_file():
-        return cwd_candidate
-    return None
+    if not cwd_candidate.is_file():
+        raise ConfigError(MISSING_CONFIG_MESSAGE)
+    return cwd_candidate
+
+
+def _model_from_config_value(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
 
 
 def load_runtime_config(
@@ -85,24 +108,13 @@ def load_runtime_config(
     backend: str | None = None,
     base_url: str | None = None,
     tier_overrides: dict[str, str] | None = None,
-    allow_missing_config: bool = False,
 ) -> RuntimeConfig:
-    """Load runtime settings with CLI > env > config > defaults precedence."""
+    """Load runtime settings with CLI > env > config > backend defaults precedence."""
     explicit = Path(config_path) if config_path is not None else None
-    resolved = _discover_config_path(explicit)
-    data: dict[str, Any] = {}
-    loaded_path: Path | None = None
+    resolved = _resolve_config_path(explicit)
+    data = _read_yaml(resolved)
 
-    if resolved is not None:
-        if resolved.is_file():
-            data = _read_yaml(resolved)
-            loaded_path = resolved
-        elif explicit is not None and not allow_missing_config:
-            raise ConfigError(f"Config file not found: {resolved}")
-        elif not allow_missing_config and explicit is not None:
-            raise ConfigError(f"Config file not found: {resolved}")
-
-    tiers = dict(DEFAULT_TIERS)
+    tiers: dict[str, str] = {}
     raw_tiers = data.get("tiers") or {}
     if raw_tiers and not isinstance(raw_tiers, dict):
         raise ConfigError("Config field 'tiers' must be a mapping")
@@ -110,10 +122,7 @@ def load_runtime_config(
         tier = str(key).strip().lower()
         if tier not in VALID_TIERS:
             raise ConfigError(f"Unknown tier {tier!r} in config")
-        model = str(value).strip()
-        if not model:
-            raise ConfigError(f"Config tier {tier!r} has an empty model name")
-        tiers[tier] = model
+        tiers[tier] = _model_from_config_value(value)
     if tier_overrides:
         tiers.update(tier_overrides)
 
@@ -140,5 +149,5 @@ def load_runtime_config(
         backend=chosen_backend,
         base_url=chosen_base_url,
         hf_base_url=chosen_hf_base_url,
-        config_path=loaded_path,
+        config_path=resolved,
     )

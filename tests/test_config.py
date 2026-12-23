@@ -62,14 +62,21 @@ def test_config_used_when_cli_and_env_absent(
     assert cfg.base_url == "http://localhost:11434/v1"
 
 
-def test_builtin_defaults_when_config_missing(
+def test_missing_explicit_config_is_rejected(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.yaml"
+    with pytest.raises(ConfigError, match="not found"):
+        load_runtime_config(config_path=missing)
+
+
+def test_backend_defaults_when_config_omits_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("TOKEN_OFFLOAD_BACKEND", raising=False)
     monkeypatch.delenv("TOKEN_OFFLOAD_BASE_URL", raising=False)
-    missing = tmp_path / "missing.yaml"
-    cfg = load_runtime_config(config_path=missing, allow_missing_config=True)
+    path = tmp_path / "config.yaml"
+    path.write_text("tiers:\n  daily: local-daily\n", encoding="utf-8")
+    cfg = load_runtime_config(config_path=path)
     assert cfg.backend == "openai"
     assert cfg.base_url == "http://localhost:11434/v1"
     assert cfg.hf_base_url == "https://router.huggingface.co/v1"
-    assert cfg.tier_models["daily"] == "Qwen3-Coder-30B-A3B-Instruct"
+    assert cfg.model_for_tier("daily") == "local-daily"

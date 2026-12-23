@@ -10,6 +10,12 @@ from token_offload.config import ConfigError, load_runtime_config, parse_tier_mo
 from token_offload.cost import CostError, calculate_costs, format_cost_report, load_prices, read_log
 from token_offload.executor import ExecutorError, execute_run
 from token_offload.parser import PlanParseError
+from token_offload.prices_refresh import PriceRefreshError, refresh_prices
+
+PRICES_USAGE = (
+    "error: prices requires --refresh. "
+    "Usage: token-offload prices --refresh [--config PATH] [--prices PATH]"
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -29,7 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="tier=model",
-        help="Override a tier model, for example daily=ollama/qwen2.5-coder:7b",
+        help="Override a tier model, for example daily=local/my-model",
     )
     run_parser.add_argument("--log", dest="log_path", help="JSONL log path")
     run_parser.add_argument(
@@ -41,6 +47,15 @@ def build_parser() -> argparse.ArgumentParser:
     cost_parser = sub.add_parser("cost", help="Print a cost report from a JSONL run log")
     cost_parser.add_argument("log_path", help="Path to a JSONL log")
     cost_parser.add_argument("--prices", dest="prices_path", help="Path to prices.yaml")
+
+    prices_parser = sub.add_parser("prices", help="Refresh configured model prices from OpenRouter")
+    prices_parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Fetch current prices from OpenRouter and update prices.yaml",
+    )
+    prices_parser.add_argument("--config", dest="config_path", help="Path to config.yaml")
+    prices_parser.add_argument("--prices", dest="prices_path", help="Path to prices.yaml")
     return parser
 
 
@@ -62,7 +77,6 @@ def main(argv: list[str] | None = None) -> int:
                 backend=args.backend,
                 base_url=args.base_url,
                 tier_overrides=overrides,
-                allow_missing_config=args.config_path is None,
             )
             result = execute_run(
                 args.project_dir,
@@ -82,9 +96,21 @@ def main(argv: list[str] | None = None) -> int:
             summary = calculate_costs(records, prices)
             print(format_cost_report(summary))
             return 0
+        if args.command == "prices":
+            if not args.refresh:
+                print(PRICES_USAGE, file=sys.stderr)
+                return 1
+            config = load_runtime_config(config_path=args.config_path)
+            prices_path = (
+                Path(args.prices_path) if args.prices_path else Path.cwd() / "prices.yaml"
+            )
+            for line in refresh_prices(config, prices_path):
+                stream = sys.stderr if line.startswith("Warning:") else sys.stdout
+                print(line, file=stream)
+            return 0
         parser.error(f"Unknown command {args.command}")
         return 2
-    except (ConfigError, PlanParseError, CostError, ExecutorError) as exc:
+    except (ConfigError, PlanParseError, CostError, ExecutorError, PriceRefreshError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
