@@ -1,0 +1,18 @@
+# token-offload model and backend configuration.
+#
+# Override any tier to a local Ollama model, for example:
+#   daily: ollama/qwen2.5-coder:7b
+#   heavy: ollama/qwen2.5-coder:32b
+#   prose: local/llama3.2
+#
+# CLI --tier-model daily=ollama/qwen2.5-coder:7b also overrides a single tier
+# for one run without editing this file.
+
+tiers:
+  heavy: Qwen3-Coder-480B-A35B-Instruct
+  daily: Qwen3-Coder-30B-A3B-Instruct
+  prose: Kimi-K2-Instruct
+
+backend: openai
+base_url: http://localhost:11434/v1
+hf_base_url: https://router.huggingface.co/v1
