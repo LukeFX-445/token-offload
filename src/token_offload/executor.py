@@ -237,6 +237,24 @@ def _now() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+def _git_commit_sha(project_path: Path) -> str | None:
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=project_path,
+            timeout=2,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    sha = completed.stdout.strip()
+    return sha or None
+
+
 def execute_run(
     project_dir: Path | str,
     config: RuntimeConfig,
@@ -273,6 +291,24 @@ def execute_run(
         base_url=config.base_url,
         hf_base_url=config.hf_base_url,
     )
+    commit_sha = _git_commit_sha(project_path)
+    temperature = getattr(active_backend, "temperature", None)
+    max_tokens = getattr(active_backend, "max_tokens", None)
+    digest_cache: dict[str, str | None] = {}
+
+    def _digest_for(model_name: str) -> str | None:
+        if model_name not in digest_cache:
+            lookup = getattr(active_backend, "model_digest", None)
+            digest_cache[model_name] = lookup(model_name) if callable(lookup) else None
+        return digest_cache[model_name]
+
+    def _run_metadata(model_name: str) -> dict[str, object]:
+        return {
+            "commit_sha": commit_sha,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "model_digest": _digest_for(model_name),
+        }
 
     results: list[StepResult] = []
     result_map: dict[str, StepResult] = {}
@@ -295,6 +331,7 @@ def execute_run(
                     "status": "fail",
                     "attempt": 0,
                     "timestamp": _now(),
+                    **_run_metadata(model),
                     "error": "dependency failed",
                     "detail": detail,
                 },
@@ -339,6 +376,7 @@ def execute_run(
                         "status": status,
                         "attempt": attempt,
                         "timestamp": _now(),
+                        **_run_metadata(model),
                     },
                 )
                 last_detail = status
@@ -357,6 +395,7 @@ def execute_run(
                         "status": "fail",
                         "attempt": attempt,
                         "timestamp": _now(),
+                        **_run_metadata(model),
                         "error": type(exc).__name__,
                         "detail": last_detail,
                     },

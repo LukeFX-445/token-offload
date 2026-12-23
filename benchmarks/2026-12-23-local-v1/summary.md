@@ -2,11 +2,13 @@
 
 S3 verification command was broken (ran cli.py as a script, so the package was not importable). Kept as the record of a spec bug.
 
-Real end-to-end runs of `examples/csv-stats-cli` against a local Ollama model on the box (3 consecutive clean runs, zero paid API calls).
+Note (2026-12-23): v1 JSONL logs record `AssertionError` without capturing subprocess stderr, so no `ModuleNotFoundError` stderr was captured in the logs. Commit `1217e0d` bundled the S3 spec edit with prepending `project-output` to `PYTHONPATH`. See `benchmarks/DEVIATIONS.md`.
+
+Real end-to-end local trials of `examples/csv-stats-cli` against a local Ollama model on a Linux CPU host (3 consecutive runs, all exited 1 and none reached S6; zero paid API calls).
 
 ## Machine and Model
 
-- **Host:** Linux box, 8 CPU cores, 15 GiB RAM (8.6 GiB available before Run 1; 3.8 GiB available while loaded), 0 B swap.
+- **Host:** Linux CPU host, 8 CPU cores, 15 GiB RAM (8.6 GiB available before Run 1; 3.8 GiB available while loaded), 0 B swap.
 - **Ollama:** v0.40.25 (`/usr/local/bin/ollama`), OpenAI-compatible endpoint `http://localhost:11434/v1`.
 - **Model:** `qwen2.5-coder:7b` (official `Qwen/Qwen2.5-Coder-7B-Instruct-GGUF` Q4_K_M weights, 4.7 GB on disk, 5.2 GB resident in `ollama ps` with 4096 context, Apache 2.0).
 - **Why this model:** Strongest dedicated coding model in the Ollama library that fits comfortably inside ~8 GB RAM without risking OOM under 0 B swap. Larger coding options (`qwen3-coder:30b` at ~19 GB, `qwen2.5-coder:14b` at ~9 GB weights plus KV cache) exceed the 8 GB budget.
@@ -121,7 +123,7 @@ Total known cost: 0.0000 USD
 
 Command:
 ```bash
-uv run token-offload cost benchmarks/2026-12-23-local/runN.jsonl \
+uv run token-offload cost benchmarks/2026-12-23-local-v1/runN.jsonl \
   --price-as heavy=Qwen3-Coder-480B-A35B-Instruct \
   --price-as daily=Qwen3-Coder-30B-A3B-Instruct \
   --price-as prose=Kimi-K2-Instruct

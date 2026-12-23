@@ -10,6 +10,6 @@ __pycache__/
 dist/
 build/
 *.egg-info/
-project-files/project-output/
+**/project-files/project-output/
 *.jsonl
 !benchmarks/**/*.jsonl

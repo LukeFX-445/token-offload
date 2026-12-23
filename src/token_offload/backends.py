@@ -15,6 +15,7 @@ import yaml
 DEFAULT_HF_BASE_URL = "https://router.huggingface.co/v1"
 DEFAULT_OPENAI_BASE_URL = "http://localhost:11434/v1"
 DEFAULT_HTTP_TIMEOUT = 300.0
+OLLAMA_DIGEST_TIMEOUT = 2.0
 FALLBACK_LOCAL_PREFIXES = ("local/",)
 
 
@@ -33,14 +34,26 @@ class BackendResponse:
 
 class Backend(ABC):
     name: str
+    temperature: float | None = None
+    max_tokens: int | None = None
 
     @abstractmethod
     def complete(self, messages: list[dict[str, str]], model: str) -> BackendResponse:
         raise NotImplementedError
 
+    def model_digest(self, model: str) -> str | None:
+        return None
+
 
 def _chat_url(base_url: str) -> str:
     return f"{base_url.rstrip('/')}/chat/completions"
+
+
+def _ollama_tags_url(base_url: str) -> str:
+    root = base_url.rstrip("/")
+    if root.endswith("/v1"):
+        root = root[:-3]
+    return f"{root}/api/tags"
 
 
 def _default_prices_path() -> Path:
@@ -117,10 +130,14 @@ class _HttpBackend(Backend):
         base_url: str,
         timeout: float = DEFAULT_HTTP_TIMEOUT,
         client: httpx.Client | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self._client = client
+        self.temperature = temperature
+        self.max_tokens = max_tokens
 
     def _headers(self) -> dict[str, str]:
         return {"Content-Type": "application/json"}
@@ -138,7 +155,11 @@ class _HttpBackend(Backend):
         self._ensure_ready()
         url = _chat_url(self.base_url)
         headers = self._headers()
-        body = {"model": self._outbound_model(model), "messages": messages}
+        body: dict[str, Any] = {"model": self._outbound_model(model), "messages": messages}
+        if self.temperature is not None:
+            body["temperature"] = self.temperature
+        if self.max_tokens is not None:
+            body["max_tokens"] = self.max_tokens
         started = time.perf_counter()
         client = self._client or httpx.Client(timeout=self.timeout)
         owns_client = self._client is None
@@ -174,11 +195,15 @@ class HuggingFaceBackend(_HttpBackend):
         hf_base_url: str | None = None,
         timeout: float = DEFAULT_HTTP_TIMEOUT,
         client: httpx.Client | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> None:
         super().__init__(
             base_url=hf_base_url or DEFAULT_HF_BASE_URL,
             timeout=timeout,
             client=client,
+            temperature=temperature,
+            max_tokens=max_tokens,
         )
 
     def _api_key(self) -> str | None:
@@ -207,11 +232,15 @@ class OpenAICompatibleBackend(_HttpBackend):
         timeout: float = DEFAULT_HTTP_TIMEOUT,
         client: httpx.Client | None = None,
         local_prefixes: tuple[str, ...] | list[str] | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> None:
         super().__init__(
             base_url=base_url or DEFAULT_OPENAI_BASE_URL,
             timeout=timeout,
             client=client,
+            temperature=temperature,
+            max_tokens=max_tokens,
         )
         self.local_prefixes = _normalise_local_prefixes(local_prefixes)
 
@@ -229,16 +258,68 @@ class OpenAICompatibleBackend(_HttpBackend):
             headers["Authorization"] = f"Bearer {key}"
         return headers
 
+    def _is_ollama_target(self, model: str) -> bool:
+        return model.startswith("ollama/")
+
+    def model_digest(self, model: str) -> str | None:
+        """Best-effort Ollama model digest lookup via /api/tags."""
+        if not self._is_ollama_target(model):
+            return None
+        target = self._outbound_model(model)
+        url = _ollama_tags_url(self.base_url)
+        client = self._client or httpx.Client(timeout=OLLAMA_DIGEST_TIMEOUT)
+        owns_client = self._client is None
+        try:
+            response = client.get(url)
+            if response.status_code >= 400:
+                return None
+            payload = response.json()
+        except (httpx.HTTPError, ValueError):
+            return None
+        finally:
+            if owns_client:
+                client.close()
+        if not isinstance(payload, dict):
+            return None
+        models = payload.get("models")
+        if not isinstance(models, list):
+            return None
+        candidates = {target}
+        if ":" not in target:
+            candidates.add(f"{target}:latest")
+        for item in models:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "")
+            alt = str(item.get("model") or "")
+            if name in candidates or alt in candidates:
+                digest = item.get("digest")
+                if digest is not None and str(digest).strip():
+                    return str(digest).strip()
+        return None
+
 
 def create_backend(
     backend_name: str,
     base_url: str | None = None,
     hf_base_url: str | None = None,
     client: httpx.Client | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
 ) -> Backend:
     name = backend_name.strip().lower()
     if name == "hf":
-        return HuggingFaceBackend(hf_base_url=hf_base_url, client=client)
+        return HuggingFaceBackend(
+            hf_base_url=hf_base_url,
+            client=client,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
     if name == "openai":
-        return OpenAICompatibleBackend(base_url=base_url, client=client)
+        return OpenAICompatibleBackend(
+            base_url=base_url,
+            client=client,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
     raise BackendError(f"Unknown backend {backend_name!r}; expected hf or openai")
