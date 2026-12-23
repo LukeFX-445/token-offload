@@ -21,6 +21,8 @@ REQUIRED_LOG_FIELDS = (
     "timestamp",
 )
 
+VALID_COST_TIERS = frozenset({"heavy", "daily", "prose"})
+
 
 class CostError(ValueError):
     """Raised when logs or price files cannot be read."""
@@ -46,6 +48,7 @@ class CostRow:
     label: str
     local: bool = False
     unknown: bool = False
+    priced_as: str | None = None
 
 
 @dataclass
@@ -141,22 +144,62 @@ def price_tokens(
     return cost, canonical, False, False
 
 
-def calculate_costs(records: list[dict[str, Any]], prices: PriceTable) -> CostSummary:
+def parse_price_as(values: list[str] | None) -> dict[str, str]:
+    """Parse repeated tier=model values from --price-as."""
+    overrides: dict[str, str] = {}
+    for item in values or []:
+        if "=" not in item:
+            raise CostError(f"Invalid --price-as value {item!r}; expected tier=model")
+        tier, model = item.split("=", 1)
+        tier = tier.strip().lower()
+        model = model.strip()
+        if not tier or not model:
+            raise CostError(f"Invalid --price-as value {item!r}; expected tier=model")
+        if tier not in VALID_COST_TIERS:
+            raise CostError(
+                f"Invalid tier {tier!r} in --price-as; expected heavy, daily, or prose"
+            )
+        overrides[tier] = model
+    return overrides
+
+
+def _priced_as_label(model: str, prices: PriceTable, local: bool, unknown: bool) -> str:
+    if unknown:
+        return model
+    if local:
+        return model
+    canonical = resolve_model_name(model, prices)
+    return canonical or model
+
+
+def calculate_costs(
+    records: list[dict[str, Any]],
+    prices: PriceTable,
+    price_as: dict[str, str] | None = None,
+) -> CostSummary:
     summary = CostSummary(currency=prices.currency)
     warned: set[str] = set()
+    overrides = price_as or {}
     for record in records:
         model = str(record["model"])
         prompt_tokens = int(record["prompt_tokens"])
         completion_tokens = int(record["completion_tokens"])
+        tier = str(record["tier"]).strip().lower()
+        override = overrides.get(tier)
+        pricing_model = override if override else model
         cost, label, local, unknown = price_tokens(
-            model, prompt_tokens, completion_tokens, prices
+            pricing_model, prompt_tokens, completion_tokens, prices
         )
-        if unknown and model not in warned:
+        priced_as = (
+            _priced_as_label(pricing_model, prices, local, unknown) if override else None
+        )
+        warn_name = pricing_model if override else model
+        if unknown and warn_name not in warned:
             summary.warnings.append(
-                f"Unknown model {model!r}: no published price is available, "
+                f"Unknown model {warn_name!r}: no published price is available, "
                 "so this usage is excluded from the total."
             )
-            warned.add(model)
+            warned.add(warn_name)
         if cost is not None:
             summary.total_usd += cost
         summary.rows.append(
@@ -169,6 +212,7 @@ def calculate_costs(records: list[dict[str, Any]], prices: PriceTable) -> CostSu
                 label=label,
                 local=local,
                 unknown=unknown,
+                priced_as=priced_as,
             )
         )
     return summary
@@ -184,7 +228,13 @@ def format_cost_report(summary: CostSummary) -> str:
             cost_text = "unknown"
         else:
             cost_text = f"{row.cost_usd:.4f}"
-        note = row.label
+        if row.priced_as is not None:
+            if row.unknown:
+                note = f"priced as unknown model {row.priced_as}"
+            else:
+                note = f"priced as {row.priced_as}"
+        else:
+            note = row.label
         lines.append(
             f"{row.step_id:<8} {row.model:<42} {row.prompt_tokens:>10} "
             f"{row.completion_tokens:>12} {cost_text:>12}  {note}"

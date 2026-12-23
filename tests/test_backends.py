@@ -133,3 +133,56 @@ def test_backend_error_does_not_include_api_key(monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(BackendError) as excinfo:
         backend.complete([{"role": "user", "content": "hi"}], model="m")
     assert "super-secret-hf-key" not in str(excinfo.value)
+
+
+def test_default_http_timeouts_are_300_seconds() -> None:
+    from token_offload.backends import _HttpBackend
+
+    assert _HttpBackend("http://localhost:11434/v1").timeout == 300.0
+    assert HuggingFaceBackend().timeout == 300.0
+    assert OpenAICompatibleBackend().timeout == 300.0
+
+
+def test_openai_backend_strips_local_prefix_from_outbound_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return _ok_response(request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    backend = OpenAICompatibleBackend(
+        base_url="http://localhost:11434/v1",
+        client=client,
+        local_prefixes=("local/",),
+    )
+    result = backend.complete(
+        [{"role": "user", "content": "hi"}],
+        model="local/cpu-model",
+    )
+    assert captured["body"]["model"] == "cpu-model"
+    assert result.model == "local/cpu-model"
+
+
+def test_openai_backend_leaves_unprefixed_model_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return _ok_response(request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    backend = OpenAICompatibleBackend(
+        base_url="http://localhost:11434/v1",
+        client=client,
+        local_prefixes=("local/",),
+    )
+    result = backend.complete([{"role": "user", "content": "hi"}], model="cpu-model")
+    assert captured["body"]["model"] == "cpu-model"
+    assert result.model == "cpu-model"
