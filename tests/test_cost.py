@@ -117,3 +117,116 @@ def test_cost_maths_canonical_alias_local_and_unknown(prices_path: Path) -> None
     assert "1.30" in report or "1.3" in report
     assert "unknown" in report.lower()
     assert "local/self-hosted" in report
+
+
+def _log_record(
+    step_id: str,
+    tier: str,
+    model: str,
+    prompt_tokens: int = 1_000_000,
+    completion_tokens: int = 1_000_000,
+) -> dict[str, object]:
+    return {
+        "step_id": step_id,
+        "tier": tier,
+        "model": model,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "latency_ms": 1,
+        "status": "pass",
+        "attempt": 1,
+        "timestamp": "2026-12-23T18:00:00Z",
+    }
+
+
+def test_calculate_costs_default_behaviour_unchanged(prices_path: Path) -> None:
+    prices = load_prices(prices_path)
+    records = [
+        _log_record("S1", "daily", "Qwen3-Coder-30B-A3B-Instruct"),
+        _log_record("S2", "daily", "local/cpu-model", 9_000_000, 9_000_000),
+    ]
+    summary = calculate_costs(records, prices)
+    report = format_cost_report(summary)
+    assert summary.rows[0].cost_usd == 0.75
+    assert summary.rows[0].priced_as is None
+    assert summary.rows[1].cost_usd == 0.0
+    assert summary.rows[1].local is True
+    assert "priced as" not in report
+    assert "local/self-hosted" in report
+
+
+def test_price_as_single_tier_override_projects_cloud_cost(prices_path: Path) -> None:
+    prices = load_prices(prices_path)
+    records = [
+        _log_record("S1", "daily", "local/cpu-model"),
+        _log_record("S2", "heavy", "local/cpu-model"),
+    ]
+    summary = calculate_costs(
+        records,
+        prices,
+        price_as={"daily": "Qwen3-Coder-30B-A3B-Instruct"},
+    )
+    by_step = {row.step_id: row for row in summary.rows}
+    assert by_step["S1"].model == "local/cpu-model"
+    assert by_step["S1"].cost_usd == 0.75
+    assert by_step["S1"].local is False
+    assert by_step["S1"].priced_as == "Qwen3-Coder-30B-A3B-Instruct"
+    assert by_step["S2"].cost_usd == 0.0
+    assert by_step["S2"].local is True
+    assert by_step["S2"].priced_as is None
+    report = format_cost_report(summary)
+    assert "priced as Qwen3-Coder-30B-A3B-Instruct" in report
+    assert "local/self-hosted" in report
+
+
+def test_price_as_multiple_tier_overrides(prices_path: Path) -> None:
+    prices = load_prices(prices_path)
+    records = [
+        _log_record("S1", "daily", "local/cpu-model"),
+        _log_record("S2", "heavy", "local/cpu-model"),
+        _log_record("S3", "prose", "local/cpu-model"),
+    ]
+    summary = calculate_costs(
+        records,
+        prices,
+        price_as={
+            "daily": "Qwen3-Coder-30B-A3B-Instruct",
+            "heavy": "Qwen3-Coder-480B-A35B-Instruct",
+        },
+    )
+    by_step = {row.step_id: row for row in summary.rows}
+    assert by_step["S1"].cost_usd == 0.75
+    assert by_step["S2"].cost_usd == 1.30
+    assert by_step["S3"].cost_usd == 0.0
+    report = format_cost_report(summary)
+    assert "priced as Qwen3-Coder-30B-A3B-Instruct" in report
+    assert "priced as Qwen3-Coder-480B-A35B-Instruct" in report
+
+
+def test_price_as_matches_tier_case_insensitively(prices_path: Path) -> None:
+    prices = load_prices(prices_path)
+    records = [_log_record("S1", " Daily ", "local/cpu-model")]
+    summary = calculate_costs(
+        records,
+        prices,
+        price_as={"daily": "Qwen3-Coder-30B-A3B-Instruct"},
+    )
+    assert summary.rows[0].cost_usd == 0.75
+    assert summary.rows[0].priced_as == "Qwen3-Coder-30B-A3B-Instruct"
+
+
+def test_price_as_unknown_model_warns_and_notes_projection(prices_path: Path) -> None:
+    prices = load_prices(prices_path)
+    records = [_log_record("S1", "prose", "local/cpu-model")]
+    summary = calculate_costs(
+        records,
+        prices,
+        price_as={"prose": "no-such-cloud-model"},
+    )
+    row = summary.rows[0]
+    assert row.cost_usd is None
+    assert row.unknown is True
+    assert row.priced_as == "no-such-cloud-model"
+    report = format_cost_report(summary)
+    assert "priced as unknown model no-such-cloud-model" in report
+    assert any("no-such-cloud-model" in warning for warning in summary.warnings)

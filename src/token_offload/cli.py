@@ -7,7 +7,14 @@ import sys
 from pathlib import Path
 
 from token_offload.config import ConfigError, load_runtime_config, parse_tier_model_overrides
-from token_offload.cost import CostError, calculate_costs, format_cost_report, load_prices, read_log
+from token_offload.cost import (
+    CostError,
+    calculate_costs,
+    format_cost_report,
+    load_prices,
+    parse_price_as,
+    read_log,
+)
 from token_offload.executor import ExecutorError, execute_run
 from token_offload.parser import PlanParseError
 from token_offload.prices_refresh import PriceRefreshError, refresh_prices
@@ -47,6 +54,13 @@ def build_parser() -> argparse.ArgumentParser:
     cost_parser = sub.add_parser("cost", help="Print a cost report from a JSONL run log")
     cost_parser.add_argument("log_path", help="Path to a JSONL log")
     cost_parser.add_argument("--prices", dest="prices_path", help="Path to prices.yaml")
+    cost_parser.add_argument(
+        "--price-as",
+        action="append",
+        default=[],
+        metavar="tier=model",
+        help="Price a tier as another model, e.g. heavy=my-cloud-model",
+    )
 
     prices_parser = sub.add_parser("prices", help="Refresh configured model prices from OpenRouter")
     prices_parser.add_argument(
@@ -93,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
             prices_path = Path(args.prices_path) if args.prices_path else _default_prices_path()
             records = read_log(Path(args.log_path))
             prices = load_prices(prices_path)
-            summary = calculate_costs(records, prices)
+            price_as = parse_price_as(args.price_as)
+            summary = calculate_costs(records, prices, price_as=price_as)
             print(format_cost_report(summary))
             return 0
         if args.command == "prices":
