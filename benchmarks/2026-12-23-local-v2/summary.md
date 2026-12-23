@@ -1,10 +1,10 @@
 # Local Ollama Benchmark v2: 2026-12-23
 
-Re-run of `examples/csv-stats-cli` after the S3 spec fix (S3 verification and spec now use `python3 -m csv_stats.cli --help`) and the executor change (verification commands run with cwd set to `project-files/project-output` and that directory prepended to `PYTHONPATH`). Three consecutive runs against the same local Ollama model, zero paid API calls.
+Re-run of `examples/csv-stats-cli` after commit `1217e0d`, which bundled the S3 spec fix (S3 verification and spec now use `python3 -m csv_stats.cli --help`) with an executor update that prepends the resolved `project-files/project-output` directory to `PYTHONPATH` (alongside the already-existing `cwd=project-files/project-output`). Three consecutive runs against the same local Ollama model on a Linux CPU host (all exited 1 and none reached S6), zero paid API calls. See `benchmarks/DEVIATIONS.md`.
 
 ## Machine and Model
 
-- **Host:** Linux box, 8 CPU cores, 15 GiB RAM (8.6 GiB available before Run 1; about 3.6 to 3.8 GiB available with the model loaded), 0 B swap.
+- **Host:** Linux CPU host, 8 CPU cores, 15 GiB RAM (8.6 GiB available before Run 1; about 3.6 to 3.8 GiB available with the model loaded), 0 B swap.
 - **Ollama:** v0.40.25, OpenAI-compatible endpoint `http://localhost:11434/v1`.
 - **Model:** `qwen2.5-coder:7b` (official `Qwen/Qwen2.5-Coder-7B-Instruct-GGUF` Q4_K_M weights, 4.7 GB on disk, Apache 2.0).
 - **Local config used (uncommitted `config.yaml`):**

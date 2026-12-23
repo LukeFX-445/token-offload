@@ -1,11 +1,11 @@
 ---
 name: token-offload
-description: Use when planning or executing repository work with a high-capability architect model and cheaper executor models, including build-plan.md, end-state.md, model tiers, REVIEW flags, and local Ollama overrides.
+description: Use when planning or executing repository work with a high-capability architect model and smaller or local executor models, including build-plan.md, end-state.md, model tiers, REVIEW flags, and local Ollama overrides.
 ---
 
 # token-offload
 
-Split software delivery into a specification layer and an implementation layer so a high-capability model designs the work and cost-efficient coder models write the files.
+Split software delivery into a specification layer and an implementation layer so a high-capability model designs the work and configured tier models write the files.
 
 ## Overview
 
@@ -46,7 +46,7 @@ Copy `config.example.yaml` to `config.yaml` before a run. If `config.yaml` is mi
 
 ### 3. Executor layer
 
-The executor is a cost-efficient open-weight coder model, or a local override. It implements each step from the spec into `project-files/project-output/`, using existing files from earlier successful steps as context. It does not redesign the architecture.
+The executor is an open-weight coder model or a local override configured per tier. For each step, the CLI sends only that step's specification and acceptance criteria from `build-plan.md` and `end-state.md` (files written by earlier steps are not attached to the prompt). Retries resend the same step prompt up to 2 attempts. Verification commands in `end-state.md` run with `shell=True`, `cwd=project-files/project-output/`, that directory prepended to `PYTHONPATH`, and the full parent process environment inherited. The executor does not redesign the architecture.
 
 Tiers are roles. Choose the model for each tier in `config.yaml`. Override a tier to a local model, for example `daily: local/my-model`, or pass `--tier-model daily=local/my-model` for a single run. If a step needs a tier with no model configured, the CLI raises an error asking you to set `tiers.<tier>` in `config.yaml` or pass `--tier-model`.
 
