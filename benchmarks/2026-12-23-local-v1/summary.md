@@ -1,5 +1,7 @@
 # Local Ollama Benchmark: 2026-12-23
 
+S3 verification command was broken (ran cli.py as a script, so the package was not importable). Kept as the record of a spec bug.
+
 Real end-to-end runs of `examples/csv-stats-cli` against a local Ollama model on the box (3 consecutive clean runs, zero paid API calls).
 
 ## Machine and Model
