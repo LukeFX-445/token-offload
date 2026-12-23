@@ -31,7 +31,7 @@ python3 -c "import math, statistics; from csv_stats.stats import column_stats; s
   - `main` is callable
 - **Verification:**
 ```bash
-python3 -c "import csv_stats.cli as cli; import subprocess, sys; assert callable(getattr(cli, 'main', None)); r=subprocess.run([sys.executable, 'csv_stats/cli.py', '--help'], capture_output=True, text=True); assert r.returncode==0; assert '--column' in (r.stdout + r.stderr)"
+python3 -c "import csv_stats.cli as cli; import subprocess, sys; assert callable(getattr(cli, 'main', None)); r=subprocess.run([sys.executable, '-m', 'csv_stats.cli', '--help'], capture_output=True, text=True); assert r.returncode==0; assert '--column' in (r.stdout + r.stderr)"
 ```
 
 ## Step: S4

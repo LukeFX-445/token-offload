@@ -43,7 +43,7 @@ The executor writes every target file under `project-files/project-output/`.
   If `--column` is omitted and the file has exactly one column, use that column. If `--column` is omitted and the file has more than one column, print an error to stderr and exit with status 1.
   If `--column` names a missing column, print an error to stderr and exit with status 1.
   Load the file with `csv_stats.loader.load_csv`, collect that column's cell strings from every data row, compute `csv_stats.stats.column_stats`, and print one `key: value` line per statistics key in this order: `n`, `skipped`, `mean`, `median`, `stdev_sample`, `stdev_population`, `minimum`, `maximum`, `q1`, `q2`, `q3`.
-  Provide `main(argv=None)` and an `if __name__ == "__main__"` guard so the file can run as `python3 csv_stats/cli.py`.
+  Provide `main(argv=None)` and an `if __name__ == "__main__"` guard. The CLI must be runnable as `python3 -m csv_stats.cli --help`.
   `--help` must exit with status 0.
 - **Dependencies:** S1, S2
 - **Tier:** daily
