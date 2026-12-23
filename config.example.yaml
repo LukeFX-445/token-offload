@@ -1,5 +1,8 @@
 # token-offload model and backend configuration.
 #
+# last checked: 2026-12-23
+# The models listed below are examples only. Pick your own models for each tier.
+#
 # Override any tier to a local Ollama model, for example:
 #   daily: ollama/qwen2.5-coder:7b
 #   heavy: ollama/qwen2.5-coder:32b

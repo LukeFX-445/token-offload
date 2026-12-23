@@ -42,21 +42,25 @@ uv run token-offload run <project-dir> --dry-run
 uv run token-offload run <project-dir>
 ```
 
+Copy `config.example.yaml` to `config.yaml` before a run. If `config.yaml` is missing, the CLI exits and prints `cp config.example.yaml config.yaml`. You can also pass `--config config.example.yaml` to use the example file directly.
+
 ### 3. Executor layer
 
-The executor is a cost-efficient open-weight coder model, or a local Ollama override. It implements each step from the spec into `project-files/project-output/`, using existing files from earlier successful steps as context. It does not redesign the architecture.
+The executor is a cost-efficient open-weight coder model, or a local override. It implements each step from the spec into `project-files/project-output/`, using existing files from earlier successful steps as context. It does not redesign the architecture.
 
-Override a tier to a local model in `config.yaml`, for example `daily: ollama/qwen2.5-coder:7b`, or pass `--tier-model daily=ollama/qwen2.5-coder:7b` for a single run.
+Tiers are roles. Choose the model for each tier in `config.yaml`. Override a tier to a local model, for example `daily: local/my-model`, or pass `--tier-model daily=local/my-model` for a single run. If a step needs a tier with no model configured, the CLI raises an error asking you to set `tiers.<tier>` in `config.yaml` or pass `--tier-model`.
+
+Refresh published prices for the models named in your config with `uv run token-offload prices --refresh`.
 
 ## Model tiers
 
 Assign every step exactly one tier:
 
-| Tier | Use for | Default model |
-| --- | --- | --- |
-| `heavy` | Complex, multi-file, or cross-cutting work | `Qwen3-Coder-480B-A35B-Instruct` |
-| `daily` | Routine implementation against a clear spec | `Qwen3-Coder-30B-A3B-Instruct` |
-| `prose` | Docs, fixtures, and mechanical boilerplate | `Kimi-K2-Instruct` |
+| Tier | Use for |
+| --- | --- |
+| `heavy` | Complex, multi-file, or cross-cutting work |
+| `daily` | Routine implementation against a clear spec |
+| `prose` | Docs, fixtures, and mechanical boilerplate |
 
 Choose `heavy` when a mistake would spread across modules or when the step needs careful algorithmic judgement. Choose `daily` when the spec already names files, functions, and behaviour. Choose `prose` when the output is documentation, sample data, or repetitive scaffolding.
 

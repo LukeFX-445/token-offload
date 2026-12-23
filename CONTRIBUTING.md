@@ -12,6 +12,15 @@ Install dependencies with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv sync
+cp config.example.yaml config.yaml
+```
+
+`config.yaml` is gitignored. Copy `config.example.yaml` and pick your own model for each tier (`heavy`, `daily`, `prose`). Those names are roles only. If a step needs a tier with no model, the CLI tells you to set it in `config.yaml` or pass `--tier-model tier=<model>`.
+
+To refresh published prices for the models in your config:
+
+```bash
+uv run token-offload prices --refresh
 ```
 
 ## Checks
