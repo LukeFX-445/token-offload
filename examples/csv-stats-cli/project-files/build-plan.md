@@ -72,7 +72,7 @@ The executor writes every target file under `project-files/project-output/`.
   `Edsger,30,ok`
   `Barbara,not-a-number,bad`
   The `score` column therefore contains three numeric values (10, 20, 30), one empty cell, and one non-numeric cell.
-  Write `USAGE.md` as a short usage guide for the CLI. Explain how to run `python3 csv_stats/cli.py sample_data.csv --column score`, describe `--column` and `--help`, and note that empty or non-numeric cells are skipped rather than treated as zero.
+  Write `USAGE.md` as a short usage guide for the CLI. Explain how to run `python3 -m csv_stats.cli sample_data.csv --column score`, describe `--column` and `--help`, and note that empty or non-numeric cells are skipped rather than treated as zero.
   Keep the guide concise and use UK English. Do not add third-party install instructions.
 - **Dependencies:** S3
 - **Tier:** prose
@@ -82,7 +82,7 @@ The executor writes every target file under `project-files/project-output/`.
 - **Goal:** End-to-end smoke script running the CLI on sample_data.csv
 - **Target file(s):** verify_cli.py
 - **Spec:** Write `verify_cli.py` as a zero-dependency smoke script.
-  It must run `python3 csv_stats/cli.py sample_data.csv --column score` as a subprocess with the current working directory, capture stdout and the exit status, and fail if the CLI does not exit 0.
+  It must run the CLI as a module, i.e. `python3 -m csv_stats.cli sample_data.csv --column score`, as a subprocess with the current working directory. The subprocess should invoke `[sys.executable, '-m', 'csv_stats.cli', 'sample_data.csv', '--column', 'score']`. Capture stdout and the exit status, and fail if the CLI does not exit 0.
   Assert that stdout reports `n: 3`, `skipped: 2`, and that the printed mean is 20 (accept `20` or `20.0`).
   Print a short success line when the smoke check passes. Exit non-zero on any failure.
 - **Dependencies:** S3, S4, S5
