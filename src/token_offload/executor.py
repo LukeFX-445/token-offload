@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -140,12 +141,25 @@ def _write_files(output_root: Path, files: list[tuple[str, str]]) -> None:
         target.write_text(content, encoding="utf-8")
 
 
+def _verification_env(output_root: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    resolved = str(output_root.resolve())
+    existing = env.get("PYTHONPATH", "")
+    if existing:
+        env["PYTHONPATH"] = resolved + os.pathsep + existing
+    else:
+        env["PYTHONPATH"] = resolved
+    return env
+
+
 def _run_verification(command: str, output_root: Path) -> tuple[bool, str]:
+    output_root.mkdir(parents=True, exist_ok=True)
     try:
         completed = subprocess.run(
             command,
             shell=True,
             cwd=output_root,
+            env=_verification_env(output_root),
             timeout=VERIFY_TIMEOUT_SECONDS,
             capture_output=True,
             text=True,
