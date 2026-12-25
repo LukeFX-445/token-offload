@@ -195,3 +195,23 @@ uv run pytest
 uv run pre-commit run --all-files
 gitleaks git . --redact
 ```
+
+## Rust (experimental)
+
+`rust/` contains an experimental Cargo crate (`token-offload-core`) that ports the core parsing and costing logic to stable Rust with minimal dependencies (`serde`, `serde_yaml`, `serde_json`, `thiserror`):
+
+- **Ported:** `build-plan.md` parser and error cases, dependency validation and deterministic topological sort, `prices.yaml` cost calculation (including `local_prefixes` and `--price-as`), and a small CLI (`parse <plan>` and `cost <jsonl>`).
+- **Not ported:** no step executor, no model backends, and no `prices --refresh`.
+
+```bash
+cd rust
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+
+# CLI smoke commands
+cargo run -- parse ../examples/csv-stats-cli/project-files/build-plan.md
+cargo run -- cost ../benchmarks/2026-12-23-local-v1/run1.jsonl --prices ../prices.yaml
+```
+
+Parity tests in `tests/test_rust_parity.py` run both the Rust and Python implementations against `examples/csv-stats-cli`, the Python parser fixtures, and benchmark JSONL logs to confirm identical step order, errors, and cost reports.

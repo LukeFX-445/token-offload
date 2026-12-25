@@ -13,3 +13,4 @@ build/
 **/project-files/project-output/
 *.jsonl
 !benchmarks/**/*.jsonl
+rust/target/
