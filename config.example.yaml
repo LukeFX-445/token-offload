@@ -19,3 +19,8 @@ tiers:
 backend: openai
 base_url: http://localhost:11434/v1
 hf_base_url: https://router.huggingface.co/v1
+
+# Optional list of extra environment variable names to pass through to
+# end-state verification commands (beyond PATH, HOME, LANG, SYSTEMROOT,
+# and PYTHONPATH).
+verification_env: []

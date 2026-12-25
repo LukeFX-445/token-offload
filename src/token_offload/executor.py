@@ -24,6 +24,11 @@ from token_offload.parser import (
 
 MAX_ATTEMPTS = 2
 VERIFY_TIMEOUT_SECONDS = 60
+VERIFICATION_ENV_ALLOWLIST = ("PATH", "HOME", "LANG", "SYSTEMROOT")
+MAX_LOG_DETAIL_CHARS = 2000
+_TRUNCATION_SUFFIX = "... [truncated]"
+_SECRET_ENV_NAME = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD)", re.IGNORECASE)
+_MIN_REDACT_LENGTH = 4
 _JSON_OBJECT = re.compile(r"\{.*\}", re.DOTALL)
 _FENCE_FILE = re.compile(r"```file:([^\n]+)\n(.*?)```", re.DOTALL)
 _HEADING_FILE = re.compile(
@@ -107,8 +112,28 @@ def _parse_fenced_files(text: str) -> list[tuple[str, str]]:
     return found
 
 
+def _validate_project_files_root(project_dir: Path) -> Path:
+    project_resolved = project_dir.resolve()
+    project_files = project_resolved / "project-files"
+    if project_files.is_symlink():
+        raise ExecutorError(f"Refused symlinked project-files directory: {project_files}")
+    return project_files
+
+
 def _output_root(project_dir: Path) -> Path:
-    return (project_dir / "project-files" / "project-output").resolve()
+    project_resolved = project_dir.resolve()
+    project_files = _validate_project_files_root(project_resolved)
+    output_dir = project_files / "project-output"
+    if output_dir.is_symlink():
+        raise ExecutorError(f"Refused symlinked project-output directory: {output_dir}")
+    resolved_output = output_dir.resolve()
+    try:
+        resolved_output.relative_to(project_resolved)
+    except ValueError as exc:
+        raise ExecutorError(
+            f"Refused project-output directory outside project root: {resolved_output}"
+        ) from exc
+    return resolved_output
 
 
 def _resolve_output_path(output_root: Path, relative: str) -> Path:
@@ -141,10 +166,19 @@ def _write_files(output_root: Path, files: list[tuple[str, str]]) -> None:
         target.write_text(content, encoding="utf-8")
 
 
-def _verification_env(output_root: Path) -> dict[str, str]:
-    env = os.environ.copy()
+def _verification_env(
+    output_root: Path,
+    extra_vars: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, str]:
+    env: dict[str, str] = {}
+    allowed = list(VERIFICATION_ENV_ALLOWLIST)
+    if extra_vars:
+        allowed.extend(extra_vars)
+    for name in allowed:
+        if name in os.environ:
+            env[name] = os.environ[name]
     resolved = str(output_root.resolve())
-    existing = env.get("PYTHONPATH", "")
+    existing = os.environ.get("PYTHONPATH", "")
     if existing:
         env["PYTHONPATH"] = resolved + os.pathsep + existing
     else:
@@ -152,14 +186,44 @@ def _verification_env(output_root: Path) -> dict[str, str]:
     return env
 
 
-def _run_verification(command: str, output_root: Path) -> tuple[bool, str]:
+def _redact_env_secrets(text: str) -> str:
+    if not text:
+        return text
+    secrets = [
+        value
+        for name, value in os.environ.items()
+        if _SECRET_ENV_NAME.search(name) and len(value) >= _MIN_REDACT_LENGTH
+    ]
+    redacted = text
+    for secret in sorted(set(secrets), key=len, reverse=True):
+        redacted = redacted.replace(secret, "[redacted]")
+    return redacted
+
+
+def _cap_detail(text: str, limit: int = MAX_LOG_DETAIL_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    if limit <= len(_TRUNCATION_SUFFIX):
+        return text[:limit]
+    return text[: limit - len(_TRUNCATION_SUFFIX)] + _TRUNCATION_SUFFIX
+
+
+def _sanitise_detail(text: str) -> str:
+    return _cap_detail(_redact_env_secrets(text))
+
+
+def _run_verification(
+    command: str,
+    output_root: Path,
+    extra_env_vars: list[str] | tuple[str, ...] | None = None,
+) -> tuple[bool, str]:
     output_root.mkdir(parents=True, exist_ok=True)
     try:
         completed = subprocess.run(
             command,
             shell=True,
             cwd=output_root,
-            env=_verification_env(output_root),
+            env=_verification_env(output_root, extra_env_vars),
             timeout=VERIFY_TIMEOUT_SECONDS,
             capture_output=True,
             text=True,
@@ -169,7 +233,7 @@ def _run_verification(command: str, output_root: Path) -> tuple[bool, str]:
         return False, f"verification timed out after {VERIFY_TIMEOUT_SECONDS}s"
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout or "").strip()
-        return False, f"verification exited {completed.returncode}: {detail}"
+        return False, _sanitise_detail(f"verification exited {completed.returncode}: {detail}")
     return True, "verification passed"
 
 
@@ -264,8 +328,9 @@ def execute_run(
     log_path: Path | str | None = None,
 ) -> RunResult:
     project_path = Path(project_dir).resolve()
-    plan_path = project_path / "project-files" / "build-plan.md"
-    end_path = project_path / "project-files" / "end-state.md"
+    project_files = _validate_project_files_root(project_path)
+    plan_path = project_files / "build-plan.md"
+    end_path = project_files / "end-state.md"
     plan = load_build_plan(plan_path)
     end_state = load_end_state(end_path)
 
@@ -359,7 +424,11 @@ def execute_run(
                 _write_files(output_root, files)
                 end_step = end_state.steps[step.step_id]
                 if end_step.verification:
-                    ok, verify_detail = _run_verification(end_step.verification, output_root)
+                    ok, verify_detail = _run_verification(
+                        end_step.verification,
+                        output_root,
+                        config.verification_env,
+                    )
                     if not ok:
                         raise ExecutorError(verify_detail)
                 succeeded = True
@@ -382,7 +451,7 @@ def execute_run(
                 last_detail = status
                 break
             except (BackendError, ExecutorError, PlanParseError) as exc:
-                last_detail = str(exc)
+                last_detail = _sanitise_detail(str(exc))
                 append_log_record(
                     log_file,
                     {

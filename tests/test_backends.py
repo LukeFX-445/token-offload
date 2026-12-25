@@ -186,3 +186,78 @@ def test_openai_backend_leaves_unprefixed_model_unchanged(
     result = backend.complete([{"role": "user", "content": "hi"}], model="cpu-model")
     assert captured["body"]["model"] == "cpu-model"
     assert result.model == "cpu-model"
+
+
+def test_openai_backend_refuses_api_key_over_plain_http_to_remote_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-remote-secret")
+    called = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal called
+        called = True
+        return _ok_response(request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    backend = OpenAICompatibleBackend(base_url="http://api.example.com/v1", client=client)
+    with pytest.raises(BackendError, match=r"plain http://.*non-localhost"):
+        backend.complete([{"role": "user", "content": "hi"}], model="test-model")
+    assert not called
+
+
+def test_hf_backend_refuses_api_key_over_plain_http_to_remote_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HF_TOKEN", "hf-remote-secret")
+    called = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal called
+        called = True
+        return _ok_response(request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    backend = HuggingFaceBackend(hf_base_url="http://router.example.com/v1", client=client)
+    with pytest.raises(BackendError, match=r"plain http://.*non-localhost"):
+        backend.complete([{"role": "user", "content": "hi"}], model="test-model")
+    assert not called
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://localhost:11434/v1",
+        "http://127.0.0.1:11434/v1",
+        "http://[::1]:11434/v1",
+        "https://api.example.com/v1",
+    ],
+)
+def test_openai_backend_allows_api_key_for_localhost_and_https(
+    base_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-allowed-secret")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Bearer sk-allowed-secret"
+        return _ok_response(request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    backend = OpenAICompatibleBackend(base_url=base_url, client=client)
+    result = backend.complete([{"role": "user", "content": "hi"}], model="test-model")
+    assert result.content
+
+
+def test_openai_backend_allows_remote_http_without_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert "Authorization" not in request.headers
+        return _ok_response(request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    backend = OpenAICompatibleBackend(base_url="http://lan-ollama.local:11434/v1", client=client)
+    result = backend.complete([{"role": "user", "content": "hi"}], model="test-model")
+    assert result.content

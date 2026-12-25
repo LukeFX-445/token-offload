@@ -8,6 +8,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 import yaml
@@ -17,6 +18,7 @@ DEFAULT_OPENAI_BASE_URL = "http://localhost:11434/v1"
 DEFAULT_HTTP_TIMEOUT = 300.0
 OLLAMA_DIGEST_TIMEOUT = 2.0
 FALLBACK_LOCAL_PREFIXES = ("local/",)
+LOCALHOST_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 class BackendError(RuntimeError):
@@ -97,6 +99,19 @@ def _strip_local_prefix(model: str, prefixes: tuple[str, ...]) -> str:
     return model
 
 
+def _validate_api_key_transport(base_url: str, api_key: str | None) -> None:
+    if not api_key:
+        return
+    parsed = urlparse(base_url)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if scheme == "http" and host not in LOCALHOST_HOSTS:
+        raise BackendError(
+            f"Refusing to send API key over plain http:// to non-localhost host "
+            f"{host or base_url!r}; use https:// or a localhost address"
+        )
+
+
 def _redact(text: str, secrets: list[str | None]) -> str:
     redacted = text
     for secret in secrets:
@@ -153,6 +168,7 @@ class _HttpBackend(Backend):
 
     def complete(self, messages: list[dict[str, str]], model: str) -> BackendResponse:
         self._ensure_ready()
+        _validate_api_key_transport(self.base_url, self._api_key())
         url = _chat_url(self.base_url)
         headers = self._headers()
         body: dict[str, Any] = {"model": self._outbound_model(model), "messages": messages}

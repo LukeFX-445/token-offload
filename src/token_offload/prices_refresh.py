@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import date
@@ -19,6 +20,7 @@ from token_offload.cost import CostError, load_prices
 
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 REFRESH_TIMEOUT_SECONDS = 30
+MAX_RESPONSE_BYTES = 10 * 1024 * 1024
 _TOP_LEVEL_KEY = re.compile(r"^[A-Za-z0-9_][^:]*:")
 _MODEL_KEY = re.compile(r"^  ([^:#\n]+):\s*(?:#.*)?$")
 _FIELD_LINE = re.compile(
@@ -167,10 +169,17 @@ def resolve_prices_key(model: str, models: dict[str, Any], aliases: dict[str, st
 
 
 def fetch_openrouter_models(url: str = OPENROUTER_MODELS_URL) -> list[dict[str, Any]]:
+    if urllib.parse.urlparse(url).scheme.lower() != "https":
+        raise PriceRefreshError(f"OpenRouter URL must use https: {url}")
     request = urllib.request.Request(url, method="GET")
     try:
         with urllib.request.urlopen(request, timeout=REFRESH_TIMEOUT_SECONDS) as response:
-            raw = response.read()
+            final_url = response.geturl()
+            if urllib.parse.urlparse(final_url).scheme.lower() != "https":
+                raise PriceRefreshError(
+                    f"OpenRouter request redirected to non-https URL: {final_url}"
+                )
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         raise PriceRefreshError(
             f"OpenRouter request failed with HTTP {exc.code}: {exc.reason}"
@@ -179,6 +188,10 @@ def fetch_openrouter_models(url: str = OPENROUTER_MODELS_URL) -> list[dict[str, 
         raise PriceRefreshError(f"OpenRouter request failed: {exc.reason}") from exc
     except TimeoutError as exc:
         raise PriceRefreshError("OpenRouter request timed out") from exc
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise PriceRefreshError(
+            f"OpenRouter response exceeded maximum size of {MAX_RESPONSE_BYTES} bytes"
+        )
     try:
         payload = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:

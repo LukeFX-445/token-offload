@@ -29,6 +29,7 @@ class RuntimeConfig:
     backend: str = DEFAULT_BACKEND
     base_url: str = DEFAULT_BASE_URL
     hf_base_url: str = DEFAULT_HF_BASE_URL
+    verification_env: list[str] = field(default_factory=list)
     config_path: Path | None = None
 
     def model_for_tier(self, tier: str) -> str:
@@ -103,6 +104,25 @@ def _model_from_config_value(value: Any) -> str:
     return str(value).strip()
 
 
+def _parse_verification_env(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ConfigError(
+            "Config field 'verification_env' must be a list of environment variable names"
+        )
+    names: list[str] = []
+    for item in raw:
+        if not isinstance(item, str) or not item.strip():
+            raise ConfigError(
+                "Config field 'verification_env' must contain non-empty variable name strings"
+            )
+        cleaned = item.strip()
+        if cleaned not in names:
+            names.append(cleaned)
+    return names
+
+
 def load_runtime_config(
     config_path: Path | str | None = None,
     backend: str | None = None,
@@ -125,6 +145,8 @@ def load_runtime_config(
         tiers[tier] = _model_from_config_value(value)
     if tier_overrides:
         tiers.update(tier_overrides)
+
+    verification_env = _parse_verification_env(data.get("verification_env"))
 
     file_backend = str(data["backend"]).strip() if data.get("backend") else DEFAULT_BACKEND
     file_base_url = str(data["base_url"]).strip() if data.get("base_url") else DEFAULT_BASE_URL
@@ -149,5 +171,6 @@ def load_runtime_config(
         backend=chosen_backend,
         base_url=chosen_base_url,
         hf_base_url=chosen_hf_base_url,
+        verification_env=verification_env,
         config_path=resolved,
     )
