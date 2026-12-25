@@ -26,3 +26,27 @@ jobs:
           gitleaks version
       - name: Run gitleaks
         run: gitleaks git . --redact
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Rust format check
+        working-directory: rust
+        run: cargo fmt --check
+      - name: Rust clippy
+        working-directory: rust
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Rust tests
+        working-directory: rust
+        run: cargo test
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+      - name: Rust vs Python parity tests
+        run: |
+          uv sync --frozen
+          uv run pytest tests/test_rust_parity.py
