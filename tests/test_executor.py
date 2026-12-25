@@ -12,7 +12,7 @@ from tests.conftest import write_project
 from token_offload.backends import Backend, BackendResponse
 from token_offload.config import load_runtime_config
 from token_offload.cost import read_log
-from token_offload.executor import execute_run, parse_model_files
+from token_offload.executor import ExecutorError, execute_run, parse_model_files
 
 
 class ScriptedBackend(Backend):
@@ -259,3 +259,40 @@ def test_end_to_end_with_mocked_http(
     assert result.steps["S1"].status == "pass"
     assert result.steps["S2"].status == "needs review"
     assert (project_dir / "project-files" / "project-output" / "hello.py").exists()
+
+
+def test_refuses_symlinked_project_files_root(tmp_path: Path, config_path: Path) -> None:
+    real_files = tmp_path / "elsewhere"
+    real_files.mkdir()
+    (real_files / "build-plan.md").write_text(
+        "## Step: S1\n"
+        "- **ID:** S1\n"
+        "- **Goal:** Demo\n"
+        "- **Target file(s):** a.py\n"
+        "- **Spec:** Demo.\n"
+        "- **Dependencies:** none\n"
+        "- **Tier:** daily\n",
+        encoding="utf-8",
+    )
+    (real_files / "end-state.md").write_text(
+        "## Step: S1\n- **Acceptance criteria:**\n  - Exists\n",
+        encoding="utf-8",
+    )
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "project-files").symlink_to(real_files, target_is_directory=True)
+    cfg = load_runtime_config(config_path=config_path)
+    with pytest.raises(ExecutorError, match="symlinked project-files"):
+        execute_run(project, cfg, backend=ScriptedBackend([]))
+
+
+def test_refuses_symlinked_project_output_root(
+    project_dir: Path, tmp_path: Path, config_path: Path
+) -> None:
+    outside = tmp_path / "outside-output"
+    outside.mkdir()
+    output_link = project_dir / "project-files" / "project-output"
+    output_link.symlink_to(outside, target_is_directory=True)
+    cfg = load_runtime_config(config_path=config_path)
+    with pytest.raises(ExecutorError, match="symlinked project-output"):
+        execute_run(project_dir, cfg, backend=ScriptedBackend([]))

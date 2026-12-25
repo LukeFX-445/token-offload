@@ -180,7 +180,7 @@ cp skill/SKILL.md ~/.claude/skills/token-offload/SKILL.md
 
 ## Security Note on Verification Commands
 
-Verification commands in `project-files/end-state.md` execute via `subprocess.run(..., shell=True)` with `cwd` set to `project-files/project-output/`, that directory prepended to `PYTHONPATH`, and the **full parent process environment inherited**. Exported API keys or secrets in your shell are therefore visible to verification commands and to generated code they run. Unset unneeded credentials before running `token-offload`. See [`SECURITY.md`](SECURITY.md) for details.
+Verification commands in `project-files/end-state.md` execute via `subprocess.run(..., shell=True)` with `cwd` set to `project-files/project-output/` and a **minimal allowlisted environment** (`PATH`, `HOME`, `LANG`, `SYSTEMROOT`, and `PYTHONPATH` with `project-files/project-output/` prepended, plus any variable names you explicitly list under `verification_env` in `config.yaml`). Values of parent environment variables whose names match `KEY|TOKEN|SECRET|PASSWORD` (length >= 4) are redacted as `[redacted]` in logged failure details, and logged details are capped at 2,000 characters. Verification commands still execute as the current user, so inspect untrusted plans before running them. See [`SECURITY.md`](SECURITY.md) for details.
 
 ## Windows Note
 

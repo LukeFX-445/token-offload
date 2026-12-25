@@ -80,3 +80,32 @@ def test_backend_defaults_when_config_omits_them(
     assert cfg.base_url == "http://localhost:11434/v1"
     assert cfg.hf_base_url == "https://router.huggingface.co/v1"
     assert cfg.model_for_tier("daily") == "local-daily"
+
+
+def test_verification_env_defaults_empty_and_parses_list(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "tiers:\n  daily: local-daily\nverification_env:\n"
+        "  - CUSTOM_FLAG\n  - CUSTOM_FLAG\n  - OTHER_VAR\n",
+        encoding="utf-8",
+    )
+    cfg = load_runtime_config(config_path=path)
+    assert cfg.verification_env == ["CUSTOM_FLAG", "OTHER_VAR"]
+
+
+def test_verification_env_rejects_invalid_types(tmp_path: Path) -> None:
+    bad_scalar = tmp_path / "bad_scalar.yaml"
+    bad_scalar.write_text(
+        "tiers:\n  daily: local-daily\nverification_env: NOT_A_LIST\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="verification_env"):
+        load_runtime_config(config_path=bad_scalar)
+
+    bad_item = tmp_path / "bad_item.yaml"
+    bad_item.write_text(
+        "tiers:\n  daily: local-daily\nverification_env:\n  - ''\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="verification_env"):
+        load_runtime_config(config_path=bad_item)

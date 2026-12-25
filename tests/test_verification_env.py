@@ -136,3 +136,126 @@ def test_package_module_with_absolute_import_passes_verification(
     )
     assert result.steps["S1"].status == "pass"
     assert result.steps["S1"].detail == "pass"
+
+
+def test_verification_drops_unlisted_env_vars_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret-value-12345")
+    monkeypatch.setenv("MY_SECRET_TOKEN", "tok-test-value-67890")
+    monkeypatch.setenv("CUSTOM_UNLISTED_VAR", "should-not-pass")
+    output_root = _output_root(tmp_path)
+    command = (
+        'python3 -c "import json, os; from pathlib import Path; '
+        "Path('env.json').write_text(json.dumps(dict(os.environ)), encoding='utf-8')\""
+    )
+    ok, detail = _run_verification(command, output_root)
+    assert ok, detail
+    seen = json.loads((output_root / "env.json").read_text(encoding="utf-8"))
+    assert "OPENAI_API_KEY" not in seen
+    assert "MY_SECRET_TOKEN" not in seen
+    assert "CUSTOM_UNLISTED_VAR" not in seen
+    assert "PYTHONPATH" in seen
+    assert "PATH" in seen
+
+
+def test_verification_env_config_passes_listed_vars_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CUSTOM_ALLOWED_VAR", "allowed-value")
+    monkeypatch.setenv("CUSTOM_BLOCKED_VAR", "blocked-value")
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text(
+        "tiers:\n"
+        "  daily: test-daily\n"
+        "backend: openai\n"
+        "verification_env:\n"
+        "  - CUSTOM_ALLOWED_VAR\n",
+        encoding="utf-8",
+    )
+    plan = """\
+## Step: S1
+- **ID:** S1
+- **Goal:** Check verification_env passthrough
+- **Target file(s):** check.py
+- **Spec:** Write a trivial file.
+- **Dependencies:** none
+- **Tier:** daily
+"""
+    end_state = """\
+## Step: S1
+- **Acceptance criteria:**
+  - Allowed var is present and blocked var is absent
+- **Verification:**
+  ```bash
+  python3 -c "import os; assert os.environ.get('CUSTOM_ALLOWED_VAR') == 'allowed-value'"
+  python3 -c "import os; assert 'CUSTOM_BLOCKED_VAR' not in os.environ"
+  ```
+"""
+    project = write_project(tmp_path / "env-proj", plan, end_state)
+    backend = ScriptedBackend([_json_files(("check.py", "ok = True\n"))])
+    cfg = load_runtime_config(config_path=config_file)
+    result = execute_run(
+        project,
+        cfg,
+        backend=backend,
+        log_path=project / "project-files" / "run.jsonl",
+    )
+    assert result.steps["S1"].status == "pass"
+
+
+def test_verification_redacts_secret_env_values_in_failure_detail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TEST_API_KEY", "super-secret-api-key-999")
+    monkeypatch.setenv("SERVICE_AUTH_TOKEN", "bearer-token-xyz-888")
+    monkeypatch.setenv("APP_CLIENT_SECRET", "client-secret-abc-777")
+    monkeypatch.setenv("DB_USER_PASSWORD", "db-password-qwerty-666")
+    output_root = _output_root(tmp_path)
+    command = (
+        'python3 -c "import sys; '
+        "sys.stderr.write('leaked: super-secret-api-key-999 bearer-token-xyz-888 "
+        "client-secret-abc-777 db-password-qwerty-666'); sys.exit(1)\""
+    )
+    ok, detail = _run_verification(command, output_root)
+    assert not ok
+    assert "super-secret-api-key-999" not in detail
+    assert "bearer-token-xyz-888" not in detail
+    assert "client-secret-abc-777" not in detail
+    assert "db-password-qwerty-666" not in detail
+    assert "[redacted]" in detail
+
+
+def test_verification_caps_logged_failure_detail_at_2000_chars(
+    tmp_path: Path, config_path: Path
+) -> None:
+    plan = """\
+## Step: S1
+- **ID:** S1
+- **Goal:** Emit huge failure output
+- **Target file(s):** noisy.py
+- **Spec:** Write a trivial file.
+- **Dependencies:** none
+- **Tier:** daily
+"""
+    end_state = """\
+## Step: S1
+- **Acceptance criteria:**
+  - Fails with verbose output
+- **Verification:** `python3 -c "import sys; sys.stderr.write('X' * 5000); sys.exit(1)"`
+"""
+    project = write_project(tmp_path / "noisy-proj", plan, end_state)
+    backend = ScriptedBackend(
+        [_json_files(("noisy.py", "x = 1\n")), _json_files(("noisy.py", "x = 2\n"))]
+    )
+    cfg = load_runtime_config(config_path=config_path)
+    log_file = project / "project-files" / "run.jsonl"
+    result = execute_run(project, cfg, backend=backend, log_path=log_file)
+    assert result.steps["S1"].status == "fail"
+    assert len(result.steps["S1"].detail) <= 2000
+    assert result.steps["S1"].detail.endswith("... [truncated]")
+    rows = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines() if line]
+    assert rows
+    for row in rows:
+        assert len(row["detail"]) <= 2000
+        assert row["detail"].endswith("... [truncated]")

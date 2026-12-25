@@ -60,15 +60,26 @@ def _catalogue(entries: list[dict[str, object]]) -> dict[str, object]:
 
 
 class _FakeResponse:
-    def __init__(self, payload: object, status: int = 200) -> None:
+    def __init__(
+        self,
+        payload: object,
+        status: int = 200,
+        url: str = "https://openrouter.ai/api/v1/models",
+    ) -> None:
         if isinstance(payload, (bytes, bytearray)):
             self._body = bytes(payload)
         else:
             self._body = json.dumps(payload).encode("utf-8")
         self.status = status
+        self._url = url
 
-    def read(self) -> bytes:
-        return self._body
+    def geturl(self) -> str:
+        return self._url
+
+    def read(self, amt: int = -1) -> bytes:
+        if amt is None or amt < 0:
+            return self._body
+        return self._body[:amt]
 
     def __enter__(self) -> _FakeResponse:
         return self
@@ -395,3 +406,65 @@ def test_alias_configured_name_updates_canonical_entry(
     assert "org/foo" not in data["models"]
     text = prices_path.read_text(encoding="utf-8")
     assert "# Corroboration: keep this comment for CanonicalFoo" in text
+
+
+def test_oversized_response_is_rejected_without_modifying_prices(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from token_offload import prices_refresh
+
+    monkeypatch.setattr(prices_refresh, "MAX_RESPONSE_BYTES", 64)
+    config_path = tmp_path / "config.yaml"
+    prices_path = tmp_path / "prices.yaml"
+    _write_config(config_path, "tiers:\n  daily: DailyModel\n")
+    prices_path.write_text(PRICES_WITH_COMMENTS, encoding="utf-8")
+    before = prices_path.read_bytes()
+
+    def handler(request, timeout=None):  # noqa: ANN001, ARG001
+        return _FakeResponse(b"{" + b" " * 100 + b"}")
+
+    _patch_urlopen(monkeypatch, handler)
+    code = _run_refresh(config_path, prices_path)
+    captured = capsys.readouterr()
+    assert code != 0
+    assert "maximum size" in captured.err
+    assert prices_path.read_bytes() == before
+
+
+def test_non_https_redirect_is_rejected_without_modifying_prices(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    prices_path = tmp_path / "prices.yaml"
+    _write_config(config_path, "tiers:\n  daily: DailyModel\n")
+    prices_path.write_text(PRICES_WITH_COMMENTS, encoding="utf-8")
+    before = prices_path.read_bytes()
+    payload = _catalogue(
+        [
+            {
+                "id": "DailyModel",
+                "pricing": {"prompt": "0.000001", "completion": "0.000002"},
+            }
+        ]
+    )
+
+    def handler(request, timeout=None):  # noqa: ANN001, ARG001
+        return _FakeResponse(payload, url="http://insecure.example/models")
+
+    _patch_urlopen(monkeypatch, handler)
+    code = _run_refresh(config_path, prices_path)
+    captured = capsys.readouterr()
+    assert code != 0
+    assert "non-https" in captured.err
+    assert prices_path.read_bytes() == before
+
+
+def test_non_https_initial_url_is_rejected() -> None:
+    from token_offload.prices_refresh import PriceRefreshError, fetch_openrouter_models
+
+    with pytest.raises(PriceRefreshError, match="must use https"):
+        fetch_openrouter_models(url="http://openrouter.ai/api/v1/models")
